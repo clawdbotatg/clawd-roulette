@@ -1,84 +1,108 @@
-
 "use client";
 
-import { useAccount } from "wagmi";
-import { Address } from "@scaffold-ui/components";
+import { useState } from "react";
 import type { NextPage } from "next";
-import { hardhat } from "viem/chains";
-import Link from "next/link";
-import { BugAntIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
-import { useTargetNetwork } from "~~/hooks/scaffold-eth";
+import { formatUnits, parseUnits } from "viem";
+import { useAccount } from "wagmi";
+import { useScaffoldReadContract, useScaffoldWriteContract, useScaffoldEventHistory } from "~~/hooks/scaffold-eth";
 
+const ROULETTE_ADDRESS = "0x7f15D58fa7E00279DF43A50d0C62FA5FB9f9abf2";
+
+const formatClawd = (v: bigint | undefined): string => {
+  if (!v) return "0";
+  const n = parseFloat(formatUnits(v, 18));
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toFixed(0);
+};
+
+const COLORS = ["🔴 Red", "⚫ Black", "🟢 Green"];
+const RESULT_COLORS = ["🔴", "⚫", "🟢"];
 
 const Home: NextPage = () => {
-  const { address: connectedAddress } = useAccount();
-  const { targetNetwork } = useTargetNetwork();
+  const { address } = useAccount();
+  const [betAmt, setBetAmt] = useState("1000");
+  const [choice, setChoice] = useState(0);
+
+  const { data: totalSpins } = useScaffoldReadContract({ contractName: "CLAWDRoulette", functionName: "totalSpins" });
+  const { data: totalBurned } = useScaffoldReadContract({ contractName: "CLAWDRoulette", functionName: "totalBurned" });
+  const { data: totalWon } = useScaffoldReadContract({ contractName: "CLAWDRoulette", functionName: "totalWon" });
+  const { data: houseBalance } = useScaffoldReadContract({ contractName: "CLAWDRoulette", functionName: "houseBalance" });
+  const { data: allowance } = useScaffoldReadContract({ contractName: "CLAWD", functionName: "allowance", args: [address, ROULETTE_ADDRESS] });
+
+  const { writeContractAsync: writeRoulette } = useScaffoldWriteContract("CLAWDRoulette");
+  const { writeContractAsync: writeClawd } = useScaffoldWriteContract("CLAWD");
+
+  const { data: spinEvents } = useScaffoldEventHistory({
+    contractName: "CLAWDRoulette", eventName: "Spin", fromBlock: 0n, watch: true,
+  });
+
+  const needsApproval = !allowance || allowance < parseUnits("10000", 18);
+
+  const spins = (spinEvents || []).slice(0, 20).map(e => ({
+    bet: (e.args as any).bet || 0n,
+    choice: Number((e.args as any).choice || 0),
+    result: Number((e.args as any).result || 0),
+    payout: (e.args as any).payout || 0n,
+  })).reverse();
 
   return (
-    <>
-      <div className="flex items-center flex-col grow pt-10">
-        <div className="px-5">
-          <h1 className="text-center">
-            <span className="block text-2xl mb-2">Welcome to</span>
-            <span className="block text-4xl font-bold">Scaffold-ETH 2</span>
-            
-          </h1>
-          <div className="flex justify-center items-center space-x-2 flex-col">
-            <p className="my-2 font-medium">Connected Address:</p>
-            <Address
-              address={connectedAddress}
-              chain={targetNetwork}
-              blockExplorerAddressLink={
-                targetNetwork.id === hardhat.id ? `/blockexplorer/address/${connectedAddress}` : undefined
-              }
-            />
-          </div>
-          
-<p className="text-center text-lg">
-  Get started by editing{" "}
-  <code className="italic bg-base-300 text-base font-bold max-w-full break-words break-all inline-block">
-    packages/nextjs/app/page.tsx
-  </code>
-</p>
-<p className="text-center text-lg">
-  Edit your smart contract{" "}
-  <code className="italic bg-base-300 text-base font-bold max-w-full break-words break-all inline-block">
-    YourContract.sol
-  </code>{" "}
-  in{" "}
-  <code className="italic bg-base-300 text-base font-bold max-w-full break-words break-all inline-block">
-    packages/hardhat/contracts
-  </code>
-</p>
-
+    <div className="flex flex-col items-center grow pt-6 px-4 pb-12">
+      <div className="w-full max-w-xl">
+        <div className="text-center mb-8">
+          <h1 className="text-5xl mb-4">🎰</h1>
+          <h2 className="text-3xl font-bold mb-2">CLAWD Roulette</h2>
+          <p className="opacity-60">Red/Black 2x. Green 14x. 5% burned.</p>
         </div>
 
-        <div className="grow bg-base-300 w-full mt-16 px-8 py-12">
-          <div className="flex justify-center items-center gap-12 flex-col md:flex-row">
-            <div className="flex flex-col bg-base-100 px-10 py-10 text-center items-center max-w-xs rounded-3xl">
-              <BugAntIcon className="h-8 w-8 fill-secondary" />
-              <p>
-                Tinker with your smart contract using the{" "}
-                <Link href="/debug" passHref className="link">
-                  Debug Contracts
-                </Link>{" "}
-                tab.
-              </p>
-            </div>
-            <div className="flex flex-col bg-base-100 px-10 py-10 text-center items-center max-w-xs rounded-3xl">
-              <MagnifyingGlassIcon className="h-8 w-8 fill-secondary" />
-              <p>
-                Explore your local transactions with the{" "}
-                <Link href="/blockexplorer" passHref className="link">
-                  Block Explorer
-                </Link>{" "}
-                tab.
-              </p>
-            </div>
+        <div className="grid grid-cols-2 gap-3 mb-6">
+          <div className="bg-base-200 rounded-xl p-3 text-center">
+            <p className="text-xl font-bold">{totalSpins?.toString() || "0"}</p>
+            <p className="text-xs opacity-60">Spins</p>
+          </div>
+          <div className="bg-base-200 rounded-xl p-3 text-center">
+            <p className="text-xl font-bold text-error">{formatClawd(totalBurned)}</p>
+            <p className="text-xs opacity-60">Burned 🔥</p>
           </div>
         </div>
+
+        <div className="bg-base-200 rounded-xl p-3 text-center mb-6">
+          <p className="text-sm opacity-60">House Balance</p>
+          <p className="text-xl font-bold text-primary">{formatClawd(houseBalance)}</p>
+        </div>
+
+        {address && (
+          <div className="bg-base-200 rounded-2xl p-6 mb-6">
+            <div className="flex gap-2 mb-4">
+              {COLORS.map((c, i) => (
+                <button key={i} className={`btn flex-1 ${choice === i ? "btn-primary" : "btn-ghost"}`} onClick={() => setChoice(i)}>{c}</button>
+              ))}
+            </div>
+            <input className="input input-bordered w-full mb-4" type="number" placeholder="Bet amount" value={betAmt} onChange={e => setBetAmt(e.target.value)} />
+            {needsApproval ? (
+              <button className="btn btn-warning w-full" onClick={async () => { try { await writeClawd({ functionName: "approve", args: [ROULETTE_ADDRESS, parseUnits("999999999", 18)] }); } catch {} }}>Approve</button>
+            ) : (
+              <button className="btn btn-primary w-full btn-lg" onClick={async () => {
+                if (!betAmt) return;
+                try { await writeRoulette({ functionName: "spin", args: [parseUnits(betAmt, 18), choice] }); } catch {}
+              }}>🎰 SPIN</button>
+            )}
+          </div>
+        )}
+
+        {spins.length > 0 && (
+          <div className="space-y-2">
+            {spins.map((s, i) => (
+              <div key={i} className="bg-base-200 rounded-xl p-3 flex justify-between items-center text-sm">
+                <span>Bet {RESULT_COLORS[s.choice]} {formatClawd(s.bet)}</span>
+                <span>→ {RESULT_COLORS[s.result]}</span>
+                <span className={s.payout > 0n ? "text-success font-bold" : "text-error"}>{s.payout > 0n ? `Won ${formatClawd(s.payout)}` : "Lost"}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-    </>
+    </div>
   );
 };
 
